@@ -1,55 +1,158 @@
 const { Client, LocalAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 
-// 1. Configurando o Cliente com as regras de segurança para servidores Linux (Render)
 const client = new Client({
     authStrategy: new LocalAuth(),
+
     puppeteer: {
-        args: ['--no-sandbox', '--disable-setuid-sandbox'] 
+        headless: true,
+        args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox'
+        ]
     }
 });
 
-// 2. Gerando o QR Code no terminal
+// Guarda mídias temporariamente
+const midias = new Map();
+
+// QR CODE
 client.on('qr', (qr) => {
-    qrcode.generate(qr, { small: true });
-    console.log('📱 Escaneie o QR Code acima com o seu WhatsApp!');
+
+    qrcode.generate(qr, {
+        small: true
+    });
+
+    console.log('📱 Escaneie o QR Code');
 });
 
-// 3. Avisando que conectou
+// BOT ONLINE
 client.on('ready', () => {
-    console.log('✅ Bot conectado e pronto para criar figurinhas!');
+
+    console.log('✅ Bot conectado');
 });
 
-// 4. A lógica principal: escutar mensagens e transformar em figurinha
+// RECEBER MENSAGENS
 client.on('message', async (msg) => {
-    
-    // Se a mensagem for uma mídia (foto, gif, vídeo)
-    if (msg.hasMedia) {
-        try {
-            const media = await msg.downloadMedia();
-            
-            // Verifica se a mídia baixada é realmente uma imagem
-            if (media.mimetype.includes('image')) {
-                console.log('📷 Imagem recebida! Processando...');
-                
-                // Responde ao usuário
-                await msg.reply('⏳ Transformando em figurinha...');
 
-                // Envia a imagem de volta, mas convertida em figurinha
-                await client.sendMessage(msg.from, media, { 
-                    sendMediaAsSticker: true,
-                    stickerName: 'Botzada', 
-                    stickerAuthor: 'Dev' 
-                });
-                
-                console.log('✨ Figurinha enviada com sucesso!');
+    try {
+
+        // IGNORA STATUS
+        if (msg.from === 'status@broadcast') return;
+
+        // RECEBE MÍDIA
+        if (msg.hasMedia) {
+
+            const media = await msg.downloadMedia();
+
+            if (!media) return;
+
+            const tipo = media.mimetype;
+
+            const ehImagem = tipo.includes('image');
+            const ehVideo = tipo.includes('video');
+            const ehGif = tipo.includes('gif');
+
+            if (!ehImagem && !ehVideo && !ehGif) return;
+
+            // Limite vídeo
+            if (ehVideo) {
+
+                const duracao = msg._data.seconds || 0;
+
+                if (duracao > 5) {
+
+                    await msg.reply(
+                        '❌ O vídeo deve ter no máximo 5 segundos.'
+                    );
+
+                    console.log('❌ Vídeo maior que 5 segundos');
+
+                    return;
+                }
             }
-        } catch (error) {
-            console.error('❌ Erro ao processar:', error);
-            await msg.reply('Deu um erro aqui ao tentar fazer sua figurinha. 😢');
+
+            // Salva mídia
+            midias.set(msg.from, {
+                media,
+                tipo
+            });
+
+            console.log('📥 Mídia salva');
+
+            await msg.reply(
+                '👀 Responda com "s" para transformar em figurinha.'
+            );
+
+            return;
         }
+
+        // COMANDO
+        const texto = msg.body.toLowerCase();
+
+        if (texto === 's') {
+
+            const dados = midias.get(msg.from);
+
+            if (!dados) {
+
+                await msg.reply(
+                    '❌ Nenhuma mídia encontrada.'
+                );
+
+                return;
+            }
+
+            const ehAnimado =
+                dados.tipo.includes('video') ||
+                dados.tipo.includes('gif');
+
+            console.log('⚙️ Criando figurinha...');
+
+            // MENSAGEM DE PROCESSO
+            const carregando = await msg.reply(
+                '⏳ Criando figurinha...'
+            );
+
+            try {
+
+                await client.sendMessage(
+                    msg.from,
+                    dados.media,
+                    {
+                        sendMediaAsSticker: true,
+
+                        stickerName: 'Botzada',
+                        stickerAuthor: 'Dev',
+
+                        isAnimated: ehAnimado
+                    }
+                );
+
+                console.log('✨ Figurinha enviada');
+
+                await carregando.reply(
+                    '✅ Figurinha criada com sucesso!'
+                );
+
+            } catch (erroSticker) {
+
+                console.log('❌ Erro figurinha:', erroSticker);
+
+                await carregando.reply(
+                    '❌ Erro ao criar figurinha.\n\nVerifique se o FFmpeg está instalado.'
+                );
+            }
+
+            // Limpa memória
+            midias.delete(msg.from);
+        }
+
+    } catch (erro) {
+
+        console.log('❌ Erro geral:', erro);
     }
 });
 
-// 5. Ligando o bot
+// INICIA
 client.initialize();
